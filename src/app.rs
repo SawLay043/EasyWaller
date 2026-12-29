@@ -81,6 +81,7 @@ pub struct EasyWallerApp {
     direction: BlockDirection,
     search: String,
     filter: FilterMode,
+    easy_waller_only: bool,
     busy: bool,
     busy_label: String,
     status: StatusMessage,
@@ -103,6 +104,7 @@ impl EasyWallerApp {
             direction: BlockDirection::Both,
             search: String::new(),
             filter: FilterMode::All,
+            easy_waller_only: false,
             busy: false,
             busy_label: String::new(),
             status: StatusMessage {
@@ -136,7 +138,7 @@ impl EasyWallerApp {
                         programs: Some(programs),
                         status: StatusMessage {
                             text: format!(
-                                "Synced {count} managed program{}.",
+                                "Synced {count} blocked program{} from Windows Firewall.",
                                 if count == 1 { "" } else { "s" }
                             ),
                             kind: StatusKind::Info,
@@ -275,7 +277,7 @@ impl EasyWallerApp {
             let programs = firewall::list_rules().ok();
             let status = match result {
                 Ok(()) => StatusMessage {
-                    text: format!("Removed all Easy Waller rules for {name}."),
+                    text: format!("Removed firewall block rules for {name}."),
                     kind: StatusKind::Success,
                 },
                 Err(e) => StatusMessage {
@@ -288,8 +290,21 @@ impl EasyWallerApp {
         });
     }
 
+    fn scoped_programs(&self) -> Vec<ManagedProgram> {
+        if self.easy_waller_only {
+            self.programs
+                .iter()
+                .filter(|p| p.is_easy_waller)
+                .cloned()
+                .collect()
+        } else {
+            self.programs.clone()
+        }
+    }
+
     fn spawn_bulk_toggle(&mut self, ctx: &egui::Context, enable: bool) {
-        if self.busy || self.programs.is_empty() {
+        let list = self.scoped_programs();
+        if self.busy || list.is_empty() {
             return;
         }
         if !self.is_elevated {
@@ -301,12 +316,11 @@ impl EasyWallerApp {
             return;
         }
 
-        let list = self.programs.clone();
         self.busy = true;
         self.busy_label = if enable {
-            "Enabling all managed rules...".to_string()
+            "Enabling firewall block rules...".to_string()
         } else {
-            "Pausing all managed rules...".to_string()
+            "Pausing firewall block rules...".to_string()
         };
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -342,7 +356,8 @@ impl EasyWallerApp {
     }
 
     fn spawn_remove_all(&mut self, ctx: &egui::Context) {
-        if self.busy || self.programs.is_empty() {
+        let list = self.scoped_programs();
+        if self.busy || list.is_empty() {
             return;
         }
         if !self.is_elevated {
@@ -354,9 +369,8 @@ impl EasyWallerApp {
             return;
         }
 
-        let list = self.programs.clone();
         self.busy = true;
-        self.busy_label = "Removing all Easy Waller firewall rules...".to_string();
+        self.busy_label = "Removing firewall block rules...".to_string();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
 
@@ -691,20 +705,21 @@ impl eframe::App for EasyWallerApp {
                     .inner_margin(Margin::symmetric(20.0, 14.0)),
             )
             .show(ctx, |ui| {
-                let total_count = self.programs.len();
-                let blocked_count = self.programs.iter().filter(|p| p.is_any_enabled()).count();
+                let scoped = self.scoped_programs();
+                let total_count = scoped.len();
+                let blocked_count = scoped.iter().filter(|p| p.is_any_enabled()).count();
                 let paused_count = total_count.saturating_sub(blocked_count);
 
-                // Toolbar row: Search box + Segmented filter pills + Bulk actions
+                // Toolbar row: Search box + Segmented filter pills + Scope toggle + Bulk actions
                 ui.horizontal(|ui| {
                     search_input(
                         ui,
                         &mut self.search,
                         "Search programs or paths...",
-                        230.0,
+                        210.0,
                     );
 
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
 
                     segmented_filter_bar(
                         ui,
@@ -714,8 +729,17 @@ impl eframe::App for EasyWallerApp {
                         paused_count,
                     );
 
+                    ui.add_space(6.0);
+                    ui.checkbox(
+                        &mut self.easy_waller_only,
+                        RichText::new("Easy Waller only")
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                    )
+                    .on_hover_text("Show only rules created by Easy Waller");
+
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let can_bulk = !self.busy && !self.programs.is_empty();
+                        let can_bulk = !self.busy && !scoped.is_empty();
                         if danger_button(ui, "Remove All", can_bulk, Vec2::new(82.0, 28.0))
                             .clicked()
                         {
@@ -738,8 +762,7 @@ impl eframe::App for EasyWallerApp {
 
                 // Filtered list
                 let query = self.search.trim().to_ascii_lowercase();
-                let filtered: Vec<ManagedProgram> = self
-                    .programs
+                let filtered: Vec<ManagedProgram> = scoped
                     .iter()
                     .filter(|p| {
                         let matches_text = query.is_empty()
@@ -777,6 +800,7 @@ impl eframe::App for EasyWallerApp {
                         if clear_filters {
                             self.search.clear();
                             self.filter = FilterMode::All;
+                            self.easy_waller_only = false;
                         }
                     }
                 } else {
@@ -804,8 +828,7 @@ impl eframe::App for EasyWallerApp {
                                             // Right-aligned action buttons reserved first, or split layout
                                             // Compute right-side controls cleanly so left path truncates instead of pushing buttons off-screen
                                             let has_partial = !prog.is_fully_blocked()
-                                                && (prog.inbound.is_none()
-                                                    || prog.outbound.is_none());
+                                                && (!prog.has_inbound() || !prog.has_outbound());
                                             let buttons_width =
                                                 if has_partial { 290.0 } else { 222.0 };
                                             let left_width =
@@ -825,6 +848,14 @@ impl eframe::App for EasyWallerApp {
                                                         ui.add_space(6.0);
                                                         direction_badge(ui, "IN", &prog.inbound);
                                                         direction_badge(ui, "OUT", &prog.outbound);
+                                                        if !prog.is_easy_waller {
+                                                            pill_badge(
+                                                                ui,
+                                                                "EXISTING",
+                                                                Color32::from_rgb(30, 41, 59),
+                                                                TEXT_SECONDARY,
+                                                            );
+                                                        }
                                                     });
                                                     ui.add_space(2.0);
                                                     ui.add(
@@ -1077,7 +1108,13 @@ impl eframe::App for EasyWallerApp {
 
         // Confirm Remove All Modal
         if self.confirm_remove_all {
-            egui::Window::new("Remove All Managed Rules?")
+            let scoped_count = self.scoped_programs().len();
+            let scope_desc = if self.easy_waller_only {
+                "Easy Waller"
+            } else {
+                "Windows Firewall block"
+            };
+            egui::Window::new("Remove All Block Rules?")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -1091,8 +1128,7 @@ impl eframe::App for EasyWallerApp {
                 .show(ctx, |ui| {
                     ui.label(
                         RichText::new(format!(
-                            "This will delete all Easy Waller inbound and outbound rules for {} program(s).\nOther Windows Firewall rules will not be touched.",
-                            self.programs.len()
+                            "This will delete all {scope_desc} rules for {scoped_count} program(s).\nBuilt-in Windows system rules will not be touched.",
                         ))
                         .size(13.0)
                         .color(TEXT_PRIMARY),
@@ -1612,32 +1648,28 @@ fn status_dot(ui: &mut egui::Ui, color: Color32) {
     ui.painter().circle_filled(rect.center(), 3.5, color);
 }
 
-fn direction_badge(ui: &mut egui::Ui, label: &str, rule: &Option<firewall::RuleRef>) {
-    match rule {
-        Some(r) if r.enabled => {
-            pill_badge(
-                ui,
-                &format!("{label}: BLOCKED"),
-                Color32::from_rgb(127, 29, 29),
-                Color32::from_rgb(254, 202, 202),
-            );
-        }
-        Some(_) => {
-            pill_badge(
-                ui,
-                &format!("{label}: PAUSED"),
-                Color32::from_rgb(45, 57, 74),
-                Color32::from_rgb(203, 213, 225),
-            );
-        }
-        None => {
-            pill_badge(
-                ui,
-                &format!("{label}: NONE"),
-                Color32::from_rgb(26, 33, 45),
-                TEXT_MUTED,
-            );
-        }
+fn direction_badge(ui: &mut egui::Ui, label: &str, rules: &[firewall::RuleRef]) {
+    if rules.is_empty() {
+        pill_badge(
+            ui,
+            &format!("{label}: NONE"),
+            Color32::from_rgb(26, 33, 45),
+            TEXT_MUTED,
+        );
+    } else if rules.iter().any(|r| r.enabled) {
+        pill_badge(
+            ui,
+            &format!("{label}: BLOCKED"),
+            Color32::from_rgb(127, 29, 29),
+            Color32::from_rgb(254, 202, 202),
+        );
+    } else {
+        pill_badge(
+            ui,
+            &format!("{label}: PAUSED"),
+            Color32::from_rgb(45, 57, 74),
+            Color32::from_rgb(203, 213, 225),
+        );
     }
 }
 
