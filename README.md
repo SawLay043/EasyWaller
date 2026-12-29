@@ -2,6 +2,8 @@
 
 A fast, lightweight Windows desktop app written in Rust that adds, toggles, and removes **both Inbound and Outbound** Windows Defender Firewall block rules for programs in one click.
 
+> **Note:** Built for my personal use only — but feel free to use it if you find it handy, and grind it however you like.
+
 ## Features
 
 - **One-click Inbound + Outbound blocking**: Select one or multiple `.exe` files (or switch to Outbound Only / Inbound Only if needed).
