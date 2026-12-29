@@ -710,53 +710,118 @@ impl eframe::App for EasyWallerApp {
                 let blocked_count = scoped.iter().filter(|p| p.is_any_enabled()).count();
                 let paused_count = total_count.saturating_sub(blocked_count);
 
-                // Toolbar row: Search box + Segmented filter pills + Scope toggle + Bulk actions
-                ui.horizontal(|ui| {
-                    search_input(
-                        ui,
-                        &mut self.search,
-                        "Search programs or paths...",
-                        210.0,
-                    );
+                // Responsive toolbar: single row on wide windows, cleanly wraps into 2 rows on smaller windows
+                let avail_w = ui.available_width();
+                let can_bulk = !self.busy && !scoped.is_empty();
+                let mut trigger_remove_all = false;
+                let mut trigger_bulk_toggle: Option<bool> = None;
 
-                    ui.add_space(6.0);
+                if avail_w >= 880.0 {
+                    let search_w = (avail_w - 640.0).clamp(180.0, 280.0);
+                    ui.horizontal(|ui| {
+                        search_input(
+                            ui,
+                            &mut self.search,
+                            "Search programs or paths...",
+                            search_w,
+                        );
 
-                    segmented_filter_bar(
-                        ui,
-                        &mut self.filter,
-                        total_count,
-                        blocked_count,
-                        paused_count,
-                    );
+                        ui.add_space(8.0);
 
-                    ui.add_space(6.0);
-                    ui.checkbox(
-                        &mut self.easy_waller_only,
-                        RichText::new("Easy Waller only")
-                            .size(12.0)
-                            .color(TEXT_SECONDARY),
-                    )
-                    .on_hover_text("Show only rules created by Easy Waller");
+                        segmented_filter_bar(
+                            ui,
+                            &mut self.filter,
+                            total_count,
+                            blocked_count,
+                            paused_count,
+                        );
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let can_bulk = !self.busy && !scoped.is_empty();
-                        if danger_button(ui, "Remove All", can_bulk, Vec2::new(82.0, 28.0))
-                            .clicked()
-                        {
-                            self.confirm_remove_all = true;
-                        }
-                        if secondary_button(ui, "Pause All", can_bulk, Vec2::new(72.0, 28.0))
-                            .clicked()
-                        {
-                            self.spawn_bulk_toggle(ctx, false);
-                        }
-                        if secondary_button(ui, "Block All", can_bulk, Vec2::new(70.0, 28.0))
-                            .clicked()
-                        {
-                            self.spawn_bulk_toggle(ctx, true);
-                        }
+                        ui.add_space(8.0);
+                        ui.checkbox(
+                            &mut self.easy_waller_only,
+                            RichText::new("Easy Waller only")
+                                .size(12.0)
+                                .color(TEXT_SECONDARY),
+                        )
+                        .on_hover_text("Show only rules created by Easy Waller");
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if danger_button(ui, "Remove All", can_bulk, Vec2::new(82.0, 28.0))
+                                .clicked()
+                            {
+                                trigger_remove_all = true;
+                            }
+                            if secondary_button(ui, "Pause All", can_bulk, Vec2::new(72.0, 28.0))
+                                .clicked()
+                            {
+                                trigger_bulk_toggle = Some(false);
+                            }
+                            if secondary_button(ui, "Block All", can_bulk, Vec2::new(70.0, 28.0))
+                                .clicked()
+                            {
+                                trigger_bulk_toggle = Some(true);
+                            }
+                        });
                     });
-                });
+                } else {
+                    // Row 1: Flexible search bar + Bulk action buttons (with comfortable gap)
+                    let search_w = (avail_w - 276.0).max(160.0);
+                    ui.horizontal(|ui| {
+                        search_input(
+                            ui,
+                            &mut self.search,
+                            "Search programs or paths...",
+                            search_w,
+                        );
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if danger_button(ui, "Remove All", can_bulk, Vec2::new(82.0, 28.0))
+                                .clicked()
+                            {
+                                trigger_remove_all = true;
+                            }
+                            if secondary_button(ui, "Pause All", can_bulk, Vec2::new(72.0, 28.0))
+                                .clicked()
+                            {
+                                trigger_bulk_toggle = Some(false);
+                            }
+                            if secondary_button(ui, "Block All", can_bulk, Vec2::new(70.0, 28.0))
+                                .clicked()
+                            {
+                                trigger_bulk_toggle = Some(true);
+                            }
+                        });
+                    });
+
+                    ui.add_space(8.0);
+
+                    // Row 2: Segmented filter pills + Easy Waller scope toggle
+                    ui.horizontal(|ui| {
+                        segmented_filter_bar(
+                            ui,
+                            &mut self.filter,
+                            total_count,
+                            blocked_count,
+                            paused_count,
+                        );
+
+                        ui.add_space(10.0);
+                        ui.checkbox(
+                            &mut self.easy_waller_only,
+                            RichText::new("Easy Waller only")
+                                .size(12.0)
+                                .color(TEXT_SECONDARY),
+                        )
+                        .on_hover_text("Show only rules created by Easy Waller");
+                    });
+                }
+
+                if trigger_remove_all {
+                    self.confirm_remove_all = true;
+                }
+                if let Some(enable) = trigger_bulk_toggle {
+                    self.spawn_bulk_toggle(ctx, enable);
+                }
 
                 ui.add_space(14.0);
 
@@ -1311,9 +1376,9 @@ fn search_input(ui: &mut egui::Ui, query: &mut String, hint: &str, width: f32) {
                 );
 
                 let text_width = if query.is_empty() {
-                    (width - 28.0).max(80.0)
+                    (width - 44.0).max(80.0)
                 } else {
-                    (width - 48.0).max(80.0)
+                    (width - 68.0).max(80.0)
                 };
 
                 ui.add(
